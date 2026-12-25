@@ -6,6 +6,7 @@
 IDI_TTSG ICON "../assets/ttsg.ico"
 
 TTSG_FONT RCDATA "../assets/font.otf"
+TTSG_DIGITAL_FONT RCDATA "../assets/digital.ttf"
 
 1 24 "app.manifest"
 

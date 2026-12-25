@@ -10,7 +10,11 @@ inline constexpr wchar_t kCountdownClass[] = L"TTSG_Countdown";
 inline constexpr wchar_t kSettingsClass[]  = L"TTSG_Settings";
 inline constexpr wchar_t kAlertMaskClass[] = L"TTSG_AlertMask";
 inline constexpr wchar_t kAlertClass[]     = L"TTSG_Alert";
+inline constexpr wchar_t kEvaClass[]       = L"TTSG_EvaCountdown";
 inline constexpr wchar_t kFontFamily[]     = L"TTSG";
+inline constexpr wchar_t kEvaDigitFont[]   = L"Digital-7 Mono";
+inline constexpr wchar_t kEvaJpFont[]      = L"SimSun";
+inline constexpr wchar_t kEvaLabelFont[]   = L"Arial";
 
 // registry
 inline constexpr wchar_t kRegAppKey[]      = L"Software\\TTSG";
@@ -22,6 +26,8 @@ inline constexpr wchar_t kRegShowCount[]   = L"ShowCountdown";
 inline constexpr wchar_t kRegMessage[]     = L"Message";
 inline constexpr wchar_t kRegBgEnabled[]   = L"BackgroundEnabled";
 inline constexpr wchar_t kRegBgColor[]     = L"BackgroundColor";
+inline constexpr wchar_t kRegEvaEnabled[]  = L"EvaEnabled";
+inline constexpr wchar_t kRegEvaLead[]     = L"EvaLeadMinutes";
 
 // tray menu
 inline constexpr wchar_t kTrayOpen[]       = L"打开设置…";
@@ -60,5 +66,27 @@ inline constexpr wchar_t kNotFound[]       = L"未找到";
 inline constexpr wchar_t kInvalidRange[]   = L"开始时间必须早于结束时间！";
 inline constexpr wchar_t kRegistryError[]  = L"写入注册表失败！";
 inline constexpr wchar_t kNoTime[]         = L"--:--";
+inline constexpr wchar_t kEvaCheck[]       = L"启用 EVA 倒计时";
+inline constexpr wchar_t kEvaLeadBefore[]  = L"提前";
+inline constexpr wchar_t kEvaLeadAfter[]   = L"分钟弹出 EVA 倒计时";
+inline constexpr wchar_t kInvalidEvaLead[] = L"EVA 倒计时提前时间必须在 1 到 1439 分钟之间！";
+
+// EVA countdown panel labels (rendered by evacountdown.cpp)
+inline constexpr wchar_t kEvaJpActive1[]   = L"活動限界";
+inline constexpr wchar_t kEvaJpActive2[]   = L"まで";
+inline constexpr wchar_t kEvaJpAfter[]     = L"あと";
+inline constexpr wchar_t kEvaEnActive[]    = L"ACTIVE TIME REMAINING:";
+inline constexpr wchar_t kEvaJpInternal[]  = L"内部";
+inline constexpr wchar_t kEvaEnInternal[]  = L"INTERNAL";
+inline constexpr wchar_t kEvaJpSystem[]    = L"主電源供給 システム";
+inline constexpr wchar_t kEvaEnSystem[]    = L"MAIN ENERGY SUPPLY SYSTEM";
+inline constexpr wchar_t kEvaJpExternal[]  = L"外部";
+inline constexpr wchar_t kEvaEnExternal[]  = L"EXTERNAL";
+inline constexpr wchar_t kEvaStop[]        = L"STOP";
+inline constexpr wchar_t kEvaSlow[]        = L"SLOW";
+inline constexpr wchar_t kEvaNormal[]      = L"NORMAL";
+inline constexpr wchar_t kEvaRacing[]      = L"RACING";
+inline constexpr wchar_t kEvaDanger[]      = L"DANGER";
+inline constexpr wchar_t kEvaEmergency[]   = L"EMERGENCY";
 
 } // namespace str

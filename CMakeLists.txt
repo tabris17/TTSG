@@ -24,6 +24,7 @@ add_executable(ttsg WIN32
     src/app.cpp
     src/bootlog.cpp
     src/countdown.cpp
+    src/evacountdown.cpp
     src/settingsdlg.cpp
     src/util.cpp
     src/ttsg.rc

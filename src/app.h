@@ -6,6 +6,7 @@
 #include <shellapi.h>
 
 #include "countdown.h"
+#include "evacountdown.h"
 
 class App {
 public:
@@ -26,6 +27,9 @@ public:
     bool BgEnabled() const { return bgEnabled_; }       // countdown background plate
     COLORREF BgColor() const { return bgColor_; }
     void ApplyCountdownBackground(bool enabled, COLORREF color);
+    bool EvaEnabled() const { return evaEnabled_; }     // EVA countdown panel
+    int EvaLeadMin() const { return evaLeadMin_; }      // minutes before deadline
+    void ApplyEvaSettings(bool enabled, int leadMin);
     static bool AutorunEnabled();
     static bool SetAutorun(bool enable);
 
@@ -33,6 +37,9 @@ public:
     static constexpr int kDefaultStartMin = 8 * 60 + 30;    // attendance window start 08:30
     static constexpr int kDefaultEndMin = 10 * 60 + 30;     // attendance window end   10:30
     static constexpr int kDefaultDurationMin = 8 * 60;      // countdown duration      08:00
+    static constexpr int kDefaultEvaLeadMin = 5;            // EVA panel pops N min early
+    static constexpr int kMaxEvaLeadMin = 1439;
+    static constexpr int kPreviewSeconds = 75;              // `ttsg.exe --preview` run length
     static constexpr size_t kMaxMessageLen = 128;           // goodbye message, incl. terminator
 
     // Deletes all settings (HKCU\Software\TTSG and the autorun value) and
@@ -64,6 +71,7 @@ private:
     UINT taskbarCreatedMsg_ = 0;
 
     CountdownWindow countdown_;
+    EvaCountdownWindow eva_;
 
     // Parameters (minutes of day)
     int startMin_ = kDefaultStartMin;
@@ -82,4 +90,14 @@ private:
     SYSTEMTIME bootTime_{};
     FILETIME goodbyeFT_{};
     bool notified_ = false;
+
+    // EVA countdown panel (persisted as EvaEnabled / EvaLeadMinutes).
+    bool evaEnabled_ = false;
+    int evaLeadMin_ = kDefaultEvaLeadMin;
+    bool evaShown_ = false; // already popped for the current countdown cycle
+
+    // `ttsg.exe --preview`: fake boot time = launch time, short countdown,
+    // EVA panel forced on (runtime only, nothing is written to the registry).
+    bool preview_ = false;
+    FILETIME previewDeadline_{};
 };

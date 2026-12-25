@@ -25,11 +25,16 @@
 #define IDC_MESSAGE         311 // settings dialog: reminder message combo box
 #define IDC_BG_ENABLED      312 // settings dialog: countdown background checkbox
 #define IDC_BG_COLOR        313 // settings dialog: countdown background color swatch
+#define IDC_EVA_ENABLED     314 // settings dialog: enable EVA countdown checkbox
+#define IDC_EVA_MINUTES     315 // settings dialog: EVA lead minutes edit
 
 // ---- timers ----
 #define IDT_TICK            1
 #define IDT_DLG             2
 #define IDT_ALERT           3
+#define IDT_EVA_TICK        4
+#define IDT_EVA_BIG         5
+#define IDT_EVA_ANIM        6
 
 // ---- app messages ----
 #define WM_APP_TRAY         (WM_APP + 1)

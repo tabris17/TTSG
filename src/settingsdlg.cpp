@@ -4,6 +4,9 @@
 #include <commctrl.h>
 #include <windowsx.h>
 
+#include <cstdio>
+#include <cstdlib>
+
 #include "app.h"
 #include "resource.h"
 #include "strings.h"
@@ -13,7 +16,7 @@ namespace {
 
 // Logical (96 dpi) layout
 constexpr int kDlgW = 340;
-constexpr int kDlgH = 336;
+constexpr int kDlgH = 392;
 constexpr int kMargin = 12;
 constexpr int kButtonW = 80;
 constexpr int kButtonH = 26;
@@ -41,6 +44,24 @@ int GetDtpMinutes(HWND dtp)
     return st.wHour * 60 + st.wMinute;
 }
 
+bool ParseEvaMinutes(HWND hwnd, int& out)
+{
+    wchar_t buf[16] = {};
+    GetWindowTextW(GetDlgItem(hwnd, IDC_EVA_MINUTES), buf, 16);
+    wchar_t* end = nullptr;
+    long v = wcstol(buf, &end, 10);
+    if (end == buf)
+        return false;
+    while (*end == L' ')
+        ++end;
+    if (*end != L'\0')
+        return false;
+    if (v < 1 || v > App::kMaxEvaLeadMin)
+        return false;
+    out = (int)v;
+    return true;
+}
+
 } // namespace
 
 class SettingsDialog {
@@ -54,6 +75,8 @@ private:
     void SetMessageText(const wchar_t* text);
     void RefreshInfo();
     void UpdateBgControls();  // enable/disable the color swatch
+    void UpdateEvaControls(); // enable/disable the EVA lead-minutes edit
+    void SetEvaMinutesText(int minutes);
     void ChooseBgColor();     // system color picker, updates the working copy
     bool OnOk();
     void OnReset();
@@ -68,6 +91,9 @@ private:
     // Working copies of the background setting; applied only on OK.
     bool bgSel_ = false;
     COLORREF bgColorSel_ = CountdownWindow::kDefaultBgColor;
+    // Working copies of the EVA countdown settings; applied only on OK.
+    bool evaSel_ = false;
+    int evaMinSel_ = App::kDefaultEvaLeadMin;
 };
 
 void ShowSettingsDialog(HWND owner, App& app)
@@ -132,6 +158,11 @@ INT_PTR SettingsDialog::Show(HWND owner, App& app)
     bgColorSel_ = app_->BgColor();
     Button_SetCheck(GetDlgItem(hwnd_, IDC_BG_ENABLED), bgSel_ ? BST_CHECKED : BST_UNCHECKED);
     UpdateBgControls();
+    evaSel_ = app_->EvaEnabled();
+    evaMinSel_ = app_->EvaLeadMin();
+    Button_SetCheck(GetDlgItem(hwnd_, IDC_EVA_ENABLED), evaSel_ ? BST_CHECKED : BST_UNCHECKED);
+    SetEvaMinutesText(evaMinSel_);
+    UpdateEvaControls();
     SetMessageText(app_->Message());
     RefreshInfo();
 
@@ -233,6 +264,20 @@ void SettingsDialog::CreateControls(UINT dpi)
     ctl = CreateWindowExW(0, L"BUTTON", L"", child | WS_TABSTOP | BS_OWNERDRAW, S(170), S(256),
                           S(36), S(22), hwnd_, reinterpret_cast<HMENU>(IDC_BG_COLOR), nullptr,
                           nullptr);
+    CreateWindowExW(0, L"STATIC", L"", child | SS_ETCHEDHORZ, S(kMargin), S(286), S(kDlgW - 24),
+                    S(8), hwnd_, nullptr, nullptr, nullptr);
+    ctl = CreateWindowExW(0, L"BUTTON", str::kEvaCheck, child | WS_TABSTOP | BS_AUTOCHECKBOX,
+                          S(kMargin), S(298), S(220), S(20), hwnd_,
+                          reinterpret_cast<HMENU>(IDC_EVA_ENABLED), nullptr, nullptr);
+    CreateWindowExW(0, L"STATIC", str::kEvaLeadBefore, child | SS_LEFT, S(kMargin + 16), S(324),
+                    S(32), S(17), hwnd_, nullptr, nullptr, nullptr);
+    ctl = CreateWindowExW(0, L"EDIT", L"",
+                          child | WS_TABSTOP | WS_BORDER | ES_NUMBER | ES_CENTER, S(kMargin + 52),
+                          S(320), S(44), S(22), hwnd_,
+                          reinterpret_cast<HMENU>(IDC_EVA_MINUTES), nullptr, nullptr);
+    SendMessageW(ctl, EM_SETLIMITTEXT, 4, 0);
+    CreateWindowExW(0, L"STATIC", str::kEvaLeadAfter, child | SS_LEFT, S(kMargin + 104), S(324),
+                    S(210), S(17), hwnd_, nullptr, nullptr, nullptr);
     ctl = CreateWindowExW(0, L"BUTTON", str::kReset, child | WS_TABSTOP | BS_PUSHBUTTON,
                           S(kMargin), S(kDlgH - kMargin - kButtonH), S(kButtonW), S(kButtonH),
                           hwnd_, reinterpret_cast<HMENU>(IDC_RESET), nullptr, nullptr);
@@ -296,6 +341,19 @@ void SettingsDialog::UpdateBgControls()
     EnableWindow(GetDlgItem(hwnd_, IDC_BG_COLOR), bgSel_ ? TRUE : FALSE);
 }
 
+void SettingsDialog::UpdateEvaControls()
+{
+    EnableWindow(GetDlgItem(hwnd_, IDC_EVA_MINUTES), evaSel_ ? TRUE : FALSE);
+}
+
+void SettingsDialog::SetEvaMinutesText(int minutes)
+{
+    wchar_t buf[16];
+    swprintf(buf, 16, L"%d", minutes);
+    buf[15] = L'\0';
+    SetWindowTextW(GetDlgItem(hwnd_, IDC_EVA_MINUTES), buf);
+}
+
 void SettingsDialog::ChooseBgColor()
 {
     // Starter palette (rest of the 16 slots default to black).
@@ -339,8 +397,16 @@ bool SettingsDialog::OnOk()
     wchar_t msg[App::kMaxMessageLen];
     GetWindowTextW(GetDlgItem(hwnd_, IDC_MESSAGE), msg, (int)App::kMaxMessageLen);
 
+    int evaMinutes = evaMinSel_;
+    if (evaSel_ && !ParseEvaMinutes(hwnd_, evaMinutes)) {
+        MessageBoxW(hwnd_, str::kInvalidEvaLead, str::kAppName, MB_OK | MB_ICONWARNING);
+        return false;
+    }
+    evaMinSel_ = evaMinutes;
+
     app_->ApplySettings(startMin, endMin, durationMin, msg);
     app_->ApplyCountdownBackground(bgSel_, bgColorSel_);
+    app_->ApplyEvaSettings(evaSel_, evaMinSel_);
     Finish(1);
     return true;
 }
@@ -365,6 +431,11 @@ void SettingsDialog::OnReset()
     Button_SetCheck(GetDlgItem(hwnd_, IDC_BG_ENABLED), BST_UNCHECKED);
     UpdateBgControls();
     InvalidateRect(GetDlgItem(hwnd_, IDC_BG_COLOR), nullptr, TRUE);
+    evaSel_ = false;
+    evaMinSel_ = App::kDefaultEvaLeadMin;
+    Button_SetCheck(GetDlgItem(hwnd_, IDC_EVA_ENABLED), BST_UNCHECKED);
+    SetEvaMinutesText(evaMinSel_);
+    UpdateEvaControls();
     SetMessageText(app_->Message()); // ResetAll restored the default message
     RefreshInfo();
 }
@@ -415,6 +486,12 @@ LRESULT SettingsDialog::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case IDC_BG_COLOR:
             if (HIWORD(wp) == BN_CLICKED)
                 ChooseBgColor();
+            return 0;
+        case IDC_EVA_ENABLED:
+            if (HIWORD(wp) == BN_CLICKED) {
+                evaSel_ = Button_GetCheck(reinterpret_cast<HWND>(lp)) == BST_CHECKED;
+                UpdateEvaControls();
+            }
             return 0;
         }
         break;

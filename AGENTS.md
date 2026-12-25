@@ -34,6 +34,8 @@ cmake --build build\msvc --config Release
 
 快速测试倒计时/提醒逻辑可用命令行参数（当天分钟数）：`out\ttsg.exe 0 1440 0` 会立即弹出下班提醒。
 
+预览 EVA 倒计时全流程：`out\ttsg.exe --preview`（无需改注册表/设置，启动即以 `kPreviewSeconds = 75` 秒假倒计时运行：前 15 秒橙色正常态、后 60 秒红色紧急态，强制启用 EVA 面板，关闭下班提醒后程序自动退出；不影响已保存的设置）。
+
 ## 目录结构
 
 ```
@@ -43,6 +45,7 @@ src/                    全部源码
   app.h / app.cpp       应用控制器（见下）
   bootlog.h / bootlog.cpp  事件日志开机时间检测
   countdown.h / countdown.cpp  桌面倒计时小组件
+  evacountdown.h / evacountdown.cpp  EVA 风格倒计时面板
   alert.h / alert.cpp   全屏下班提醒
   settingsdlg.h / settingsdlg.cpp  设置对话框
   util.h / util.cpp     DPI 辅助（GetUiDpi）
@@ -54,6 +57,7 @@ src/                    全部源码
 assets/
   ttsg.ico              程序/托盘图标
   font.otf              倒计时用的内嵌字体（字体族名 "TTSG"）
+  digital.ttf           EVA 倒计时面板用的数码管字体（Digital-7 Mono Italic，RCDATA 资源 `TTSG_DIGITAL_FONT`）
 out/                    编译产物（ttsg.exe）
 .github/workflows/release.yml  打 tag 触发的双工具链构建与 GitHub Release 发布
 ```
@@ -64,7 +68,8 @@ out/                    编译产物（ttsg.exe）
 
 - 创建一个**隐藏的主窗口**（普通顶级窗口而非 HWND_MESSAGE，以便接收 `WM_DISPLAYCHANGE`、`TaskbarCreated` 等广播消息），承载 1 秒定时器（`IDT_TICK`）和托盘图标。
 - **开机时间状态机**：`Recompute()` 调用 `bootlog::FindSystemStartupTime()`；找到则计算 `goodbyeFT_`（开机时间 + 时长）并启用倒计时组件，未找到则禁用。每秒 `OnTick()` 更新剩余秒数，到点且未通知过时播放提示音并弹出提醒（`notified_` 防止重复弹窗）。`Recompute()` 会重置 `notified_`（参数变化后允许再次提醒）。
-- **设置持久化**：注册表 `HKCU\Software\TTSG`，值名见 `strings.h`（`StartMinutes`/`EndMinutes`/`DurationMinutes`/`ShowCountdown`/`Message`/`BackgroundEnabled`/`BackgroundColor`）。分钟数一律 Clamp 到 0–1439，且要求 start < end，否则回落默认值。
+- **设置持久化**：注册表 `HKCU\Software\TTSG`，值名见 `strings.h`（`StartMinutes`/`EndMinutes`/`DurationMinutes`/`ShowCountdown`/`Message`/`BackgroundEnabled`/`BackgroundColor`/`EvaEnabled`/`EvaLeadMinutes`）。分钟数一律 Clamp 到 0–1439，且要求 start < end，否则回落默认值。
+- **EVA 倒计时面板**：`EvaEnabled` 启用后，当剩余时间 ≤ `EvaLeadMinutes`（1–1439，默认 5）分钟且 > 0 时，`OnTick()` 调用 `eva_.Show(goodbyeFT_)` 弹出面板（`evaShown_` 防重复；`Recompute()`/`ApplyEvaSettings()` 会收起并重置）。到点（rem ≤ 0）时先收起面板再弹下班提醒。
 - **开机自启**：写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下名为 `TTSG` 的值，内容为带引号的 exe 路径。
 - **命令行兼容**：`ttsg.exe <开始分钟> <结束分钟> <时长分钟>`（旧版自启格式），优先级高于注册表设置。
 - `ResetAll()`：删除整个 `HKCU\Software\TTSG` 键树及自启值，内存状态恢复默认。
@@ -95,6 +100,13 @@ out/                    编译产物（ttsg.exe）
 - 字体：内嵌的 `assets/font.otf` 以 `RCDATA` 资源（名字 `TTSG_FONT`）打包，启动时 `AddFontMemResourceEx` 加载（缓冲区须常驻进程生命周期，故 `malloc` 不释放），字体族名 `TTSG`。
 - 几何常量按 96 dpi 逻辑像素定义，绘制时经 `GetUiDpi()` 缩放。
 
+### EvaCountdownWindow（src/evacountdown.h / evacountdown.cpp）— EVA 倒计时面板
+
+- 设计素材移植自 eva-timer 项目：黑底 + 红→橙→绿横向渐变框、橙色（最后一分钟变红闪烁）的 EVA 面板文案与大号数码管倒计时 `M:SS:CC`（`assets/digital.ttf`，族名 "Digital-7 Mono"，Italic；以 `TTSG_DIGITAL_FONT` RCDATA 内嵌，`AddFontMemResourceEx` 加载）。
+- 绘制：在 2133×1106 设计坐标系内用 GDI 绘制（渐变用 256×1 DIB 拉伸 + 多边形裁剪，文字用 `SetWorldTransform` 横向压缩 + 基线对齐；日文用 SimSun 粗体、英文用 Arial 粗体、数字用内嵌数码管字体），`WM_PAINT` 双缓冲。大弹出窗口是正视图（`DrawFlat` 直接绘制）；缩小到右上角后是倾斜视图（`RenderTilted` 先离屏渲染平面图，再用软件单应性按原 SVG 的 CSS 3D 变换 `perspective(58vw) translate(-16vw, 8vw) rotateX(-6deg) rotateZ(-18deg) rotateY(-36deg)` 做透视变形，倾斜度由 `tilt_` 控制，缩小动画中从 0 渐变到 1）。最后一分钟（≤60s）进入 DANGER/EMERGENCY 红色主题并闪烁，且显示内部+外部电源框（正常 RACING 时只显示内部框）。
+- 生命周期：`Show()` 按 1 秒 `IDT_EVA_TICK` 刷新（40ms 定时器，每秒重申 topmost），2 秒后 `IDT_EVA_BIG` 触发 `IDT_EVA_ANIM` 缓动缩小（520ms）并停靠主显示器工作区右上角（小窗尺寸按倾斜投影包围盒计算，`kMiniElementDip = 300` 逻辑像素对应 300 设计宽，四周留 3% 边距，10 逻辑像素间距）。右键可关闭（本周期不再弹出）。`WM_DISPLAYCHANGE` 时重新定位。
+- 窗口透明：窗口创建时带 `WS_EX_LAYERED`，大弹窗阶段 `SetLayeredWindowAttributes(0, 255, LWA_ALPHA)` 不透明；`StartShrink()` 起切换为 `SetLayeredWindowAttributes(RGB(255,0,255), 0, LWA_COLORKEY)`（洋红色键）。`RenderTilted()` 把透视矩形（倾斜面板）之外的像素填成该色键使其透明，矩形内部（含黑色底）保持不透明，因此小窗是「倾斜面板悬浮在桌面」而不是镂空。
+
 ### GoodbyeAlert（src/alert.h / alert.cpp）— 全屏下班提醒
 
 - 两个 topmost 弹窗：覆盖整个虚拟屏（所有显示器）的 50% 透明黑色遮罩（常量 alpha 分层窗口），加居中于当前前台显示器的白色卡片（含确定按钮）。topmost 窗口无需管理员权限。
@@ -106,7 +118,7 @@ out/                    编译产物（ttsg.exe）
 ### SettingsDialog（src/settingsdlg.h / settingsdlg.cpp）— 设置对话框
 
 - **纯代码构建控件，不使用 .rc 对话框模板**——这是为了规避 rc/windres 处理中文字符串的代码页问题。修改此对话框时不要试图引入 .rc 模板。
-- 控件：两个时间选择器（考勤时间段起止）、一个时长选择器（均以"当天分钟数"与 App 交互）、提醒文案可编辑下拉框（内置文案见 `str::kBuiltinMsgs`）、开机自启复选框、倒计时组件背景色复选框 + 自绘色块按钮（`BS_OWNERDRAW`，带 tooltip；点击弹系统颜色选择器 `ChooseColorW`，未勾选背景色时色块 disabled；选择结果存工作副本，确定时经 `App::ApplyCountdownBackground()` 一并应用）、重置按钮（带 tooltip，二次确认）、确定/取消。下方实时显示检测到的开机时间与剩余时间（`IDT_DLG` 每秒刷新）。
+- 控件：两个时间选择器（考勤时间段起止）、一个时长选择器（均以"当天分钟数"与 App 交互）、提醒文案可编辑下拉框（内置文案见 `str::kBuiltinMsgs`）、开机自启复选框、倒计时组件背景色复选框 + 自绘色块按钮（`BS_OWNERDRAW`，带 tooltip；点击弹系统颜色选择器 `ChooseColorW`，未勾选背景色时色块 disabled；选择结果存工作副本，确定时经 `App::ApplyCountdownBackground()` 一并应用）、EVA 倒计时复选框 + 提前分钟数输入框（`ES_NUMBER`，1–1439，未勾选时 disabled，确定时经 `App::ApplyEvaSettings()` 应用）、重置按钮（带 tooltip，二次确认）、确定/取消。下方实时显示检测到的开机时间与剩余时间（`IDT_DLG` 每秒刷新）。
 - 模态单例：已打开时激活而非新建（`s_openDialog`）。同样自带模态消息循环（含加速键表，Enter/Escape 映射到确定/取消），同样不得吞 `WM_QUIT`。
 - 需要 `InitCommonControlsEx` 的 `ICC_DATE_CLASSES`（main.cpp 已初始化）。
 

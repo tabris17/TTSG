@@ -75,6 +75,18 @@ FILETIME AddMinutes(const FILETIME& ft, int minutes)
     return result;
 }
 
+FILETIME AddSeconds(const FILETIME& ft, long long seconds)
+{
+    ULARGE_INTEGER q;
+    q.LowPart = ft.dwLowDateTime;
+    q.HighPart = ft.dwHighDateTime;
+    q.QuadPart += (ULONGLONG)seconds * 10000000ULL;
+    FILETIME result;
+    result.dwLowDateTime = q.LowPart;
+    result.dwHighDateTime = q.HighPart;
+    return result;
+}
+
 } // namespace
 
 App* App::instance_ = nullptr;
@@ -111,6 +123,7 @@ int App::Run(HINSTANCE inst)
         return 1;
 
     countdown_.Init(inst, hwndMain_);
+    eva_.Init(inst);
     taskbarCreatedMsg_ = RegisterWindowMessageW(L"TaskbarCreated");
     AddTrayIcon();
     Recompute();
@@ -123,6 +136,7 @@ int App::Run(HINSTANCE inst)
     }
 
     countdown_.SetEnabled(false);
+    eva_.Hide();
     RemoveTrayIcon();
     if (icon_)
         DestroyIcon(icon_);
@@ -149,6 +163,10 @@ void App::LoadSettings()
     if (ReadDword(str::kRegBgColor, value))
         bgColor_ = (COLORREF)value;
     countdown_.SetBackground(bgEnabled_, bgColor_);
+    if (ReadDword(str::kRegEvaEnabled, value))
+        evaEnabled_ = value != 0;
+    if (ReadDword(str::kRegEvaLead, value))
+        evaLeadMin_ = Clamp((int)value, 1, kMaxEvaLeadMin);
 
     wcsncpy(message_, str::kMsgDefault, kMaxMessageLen);
     message_[kMaxMessageLen - 1] = L'\0';
@@ -163,11 +181,19 @@ void App::ParseCommandLine()
 {
     // Compatibility with the old app's autorun format: "ttsg.exe start end duration"
     // (minutes of day). Also handy for quick testing.
+    // "--preview" runs a short fake countdown with the EVA panel forced on.
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (!argv)
         return;
-    if (argc >= 4) {
+    for (int i = 1; i < argc; ++i) {
+        if (wcscmp(argv[i], L"--preview") == 0) {
+            preview_ = true;
+            evaEnabled_ = true; // runtime only; ApplyEvaSettings is not called
+            evaLeadMin_ = 2;    // > kPreviewSeconds, so the panel pops at once
+        }
+    }
+    if (argc >= 4 && argv[1][0] != L'-') {
         startMin_ = Clamp(ParseInt(argv[1], startMin_), 0, 1439);
         endMin_ = Clamp(ParseInt(argv[2], endMin_), 1, 1439);
         durationMin_ = Clamp(ParseInt(argv[3], durationMin_), 0, 1439);
@@ -179,18 +205,35 @@ void App::ParseCommandLine()
 
 void App::Recompute()
 {
-    bootFound_ = bootlog::FindSystemStartupTime(startMin_, endMin_, bootTime_);
     notified_ = false;
+    eva_.Hide();
+    evaShown_ = false;
+
+    if (preview_) {
+        if (previewDeadline_.dwLowDateTime == 0 && previewDeadline_.dwHighDateTime == 0) {
+            GetLocalTime(&bootTime_);
+            FILETIME nowFT{};
+            SystemTimeToFileTime(&bootTime_, &nowFT);
+            previewDeadline_ = AddSeconds(nowFT, kPreviewSeconds);
+        }
+        bootFound_ = true;
+        goodbyeFT_ = previewDeadline_;
+    } else {
+        bootFound_ = bootlog::FindSystemStartupTime(startMin_, endMin_, bootTime_);
+        if (bootFound_) {
+            FILETIME bootFT{};
+            SystemTimeToFileTime(&bootTime_, &bootFT);
+            goodbyeFT_ = AddMinutes(bootFT, durationMin_);
+        } else {
+            goodbyeFT_ = {};
+        }
+    }
 
     if (bootFound_) {
-        FILETIME bootFT{};
-        SystemTimeToFileTime(&bootTime_, &bootFT);
-        goodbyeFT_ = AddMinutes(bootFT, durationMin_);
         countdown_.SetEnabled(true);
         countdown_.SetRemaining(RemainingSeconds());
         countdown_.EnsureCreated();
     } else {
-        goodbyeFT_ = {};
         countdown_.SetEnabled(false);
         countdown_.SetRemaining(CountdownWindow::kNoRemaining);
     }
@@ -248,10 +291,22 @@ void App::OnTick()
     if (bootFound_) {
         const long long rem = RemainingSeconds();
         countdown_.SetRemaining(rem);
-        if (rem <= 0 && !notified_) {
-            notified_ = true;
-            MessageBeep(MB_ICONINFORMATION);
-            ShowGoodbyeAlert(inst_, message_);
+        if (rem <= 0) {
+            // The deadline has arrived: close the EVA panel before the alert.
+            if (evaShown_ || eva_.IsShown()) {
+                eva_.Hide();
+                evaShown_ = false;
+            }
+            if (!notified_) {
+                notified_ = true;
+                MessageBeep(MB_ICONINFORMATION);
+                ShowGoodbyeAlert(inst_, message_);
+                if (preview_)
+                    PostMessageW(hwndMain_, WM_CLOSE, 0, 0); // end the preview run
+            }
+        } else if (evaEnabled_ && !evaShown_ && rem <= (long long)evaLeadMin_ * 60) {
+            evaShown_ = true;
+            eva_.Show(goodbyeFT_);
         }
     }
     // Self-heal: recreates the window after explorer restart / desktop refresh.
@@ -355,6 +410,17 @@ void App::ApplyCountdownBackground(bool enabled, COLORREF color)
     countdown_.SetBackground(enabled, color);
 }
 
+void App::ApplyEvaSettings(bool enabled, int leadMin)
+{
+    evaEnabled_ = enabled;
+    evaLeadMin_ = Clamp(leadMin, 1, kMaxEvaLeadMin);
+    WriteDword(str::kRegEvaEnabled, enabled ? 1 : 0);
+    WriteDword(str::kRegEvaLead, (DWORD)evaLeadMin_);
+    // Re-evaluate the EVA panel on the next tick with the new settings.
+    eva_.Hide();
+    evaShown_ = false;
+}
+
 bool App::ResetAll()
 {
     // Delete the whole settings tree (all values under HKCU\Software\TTSG),
@@ -376,6 +442,10 @@ bool App::ResetAll()
     message_[kMaxMessageLen - 1] = L'\0';
     bgEnabled_ = false;
     bgColor_ = CountdownWindow::kDefaultBgColor;
+    evaEnabled_ = false;
+    evaLeadMin_ = kDefaultEvaLeadMin;
+    eva_.Hide();
+    evaShown_ = false;
     countdown_.SetWantShown(true); // default show/hide intent
     countdown_.SetBackground(bgEnabled_, bgColor_);
     Recompute();
