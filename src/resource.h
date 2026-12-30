@@ -27,6 +27,10 @@
 #define IDC_BG_COLOR        313 // settings dialog: countdown background color swatch
 #define IDC_EVA_ENABLED     314 // settings dialog: enable EVA countdown checkbox
 #define IDC_EVA_MINUTES     315 // settings dialog: EVA lead minutes edit
+#define IDC_EVA_BGM         316 // settings dialog: EVA BGM file path edit
+#define IDC_EVA_BGM_BROWSE  317 // settings dialog: EVA BGM file browse button
+#define IDC_EVA_BGM_PLAY    318 // settings dialog: EVA BGM preview play/stop button
+#define IDC_EVA_BGM_LOOP    319 // settings dialog: EVA BGM loop playback checkbox
 
 // ---- timers ----
 #define IDT_TICK            1

@@ -22,6 +22,7 @@ add_executable(ttsg WIN32
     src/main.cpp
     src/alert.cpp
     src/app.cpp
+    src/bgm.cpp
     src/bootlog.cpp
     src/countdown.cpp
     src/evacountdown.cpp
@@ -48,6 +49,7 @@ target_link_libraries(ttsg PRIVATE
     comctl32
     comdlg32
     advapi32
+    winmm
 )
 
 if(MSVC)

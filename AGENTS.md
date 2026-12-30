@@ -16,7 +16,7 @@ TTSG（Time to say goodbye）是一个 Windows 桌面下班提醒小工具，由
 
 - **语言**：C++17，纯 Win32 API，无任何第三方库依赖。
 - **构建**：CMake ≥ 3.20，支持 MSVC（Visual Studio 2022）和 MinGW（mingw-winlibs / GCC）双工具链，产物统一输出到仓库根目录 `out/`。
-- **链接库**：仅 `user32` `gdi32` `shell32` `comctl32` `comdlg32` `advapi32`。
+- **链接库**：仅 `user32` `gdi32` `shell32` `comctl32` `comdlg32` `advapi32` `winmm`。
 - **编译定义**：`UNICODE` `_UNICODE` `NOMINMAX` `WIN32_LEAN_AND_MEAN` `_WIN32_WINNT=0x0A00`（Windows 10+）。
 - **所有源码为 UTF-8**；UI 文案为中文，集中在 `src/strings.h`。
 
@@ -46,6 +46,7 @@ src/                    全部源码
   bootlog.h / bootlog.cpp  事件日志开机时间检测
   countdown.h / countdown.cpp  桌面倒计时小组件
   evacountdown.h / evacountdown.cpp  EVA 风格倒计时面板
+  bgm.h / bgm.cpp       EVA 面板 BGM 播放器（MCI 播放 MP3/WAV，可循环至面板关闭，含 ID3v2 兼容回退）
   alert.h / alert.cpp   全屏下班提醒
   settingsdlg.h / settingsdlg.cpp  设置对话框
   util.h / util.cpp     DPI 辅助（GetUiDpi）
@@ -68,7 +69,7 @@ out/                    编译产物（ttsg.exe）
 
 - 创建一个**隐藏的主窗口**（普通顶级窗口而非 HWND_MESSAGE，以便接收 `WM_DISPLAYCHANGE`、`TaskbarCreated` 等广播消息），承载 1 秒定时器（`IDT_TICK`）和托盘图标。
 - **开机时间状态机**：`Recompute()` 调用 `bootlog::FindSystemStartupTime()`；找到则计算 `goodbyeFT_`（开机时间 + 时长）并启用倒计时组件，未找到则禁用。每秒 `OnTick()` 更新剩余秒数，到点且未通知过时播放提示音并弹出提醒（`notified_` 防止重复弹窗）。`Recompute()` 会重置 `notified_`（参数变化后允许再次提醒）。
-- **设置持久化**：注册表 `HKCU\Software\TTSG`，值名见 `strings.h`（`StartMinutes`/`EndMinutes`/`DurationMinutes`/`ShowCountdown`/`Message`/`BackgroundEnabled`/`BackgroundColor`/`EvaEnabled`/`EvaLeadMinutes`）。分钟数一律 Clamp 到 0–1439，且要求 start < end，否则回落默认值。
+- **设置持久化**：注册表 `HKCU\Software\TTSG`，值名见 `strings.h`（`StartMinutes`/`EndMinutes`/`DurationMinutes`/`ShowCountdown`/`Message`/`BackgroundEnabled`/`BackgroundColor`/`EvaEnabled`/`EvaLeadMinutes`/`EvaBgmPath`/`EvaBgmLoop`）。分钟数一律 Clamp 到 0–1439，且要求 start < end，否则回落默认值。
 - **EVA 倒计时面板**：`EvaEnabled` 启用后，当剩余时间 ≤ `EvaLeadMinutes`（1–1439，默认 5）分钟且 > 0 时，`OnTick()` 调用 `eva_.Show(goodbyeFT_)` 弹出面板（`evaShown_` 防重复；`Recompute()`/`ApplyEvaSettings()` 会收起并重置）。到点（rem ≤ 0）时先收起面板再弹下班提醒。
 - **开机自启**：写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下名为 `TTSG` 的值，内容为带引号的 exe 路径。
 - **命令行兼容**：`ttsg.exe <开始分钟> <结束分钟> <时长分钟>`（旧版自启格式），优先级高于注册表设置。
@@ -105,6 +106,7 @@ out/                    编译产物（ttsg.exe）
 - 设计素材移植自 eva-timer 项目：黑底 + 红→橙→绿横向渐变框、橙色（最后一分钟变红闪烁）的 EVA 面板文案与大号数码管倒计时 `M:SS:CC`（`assets/digital.ttf`，族名 "Digital-7 Mono"，Italic；以 `TTSG_DIGITAL_FONT` RCDATA 内嵌，`AddFontMemResourceEx` 加载）。
 - 绘制：在 2133×1106 设计坐标系内用 GDI 绘制（渐变用 256×1 DIB 拉伸 + 多边形裁剪，文字用 `SetWorldTransform` 横向压缩 + 基线对齐；日文用 SimSun 粗体、英文用 Arial 粗体、数字用内嵌数码管字体），`WM_PAINT` 双缓冲。大弹出窗口是正视图（`DrawFlat` 直接绘制）；缩小到右上角后是倾斜视图（`RenderTilted` 先离屏渲染平面图，再用软件单应性按原 SVG 的 CSS 3D 变换 `perspective(58vw) translate(-16vw, 8vw) rotateX(-6deg) rotateZ(-18deg) rotateY(-36deg)` 做透视变形，倾斜度由 `tilt_` 控制，缩小动画中从 0 渐变到 1）。最后一分钟（≤60s）进入 DANGER/EMERGENCY 红色主题并闪烁，且显示内部+外部电源框（正常 RACING 时只显示内部框）。
 - 生命周期：`Show()` 按 1 秒 `IDT_EVA_TICK` 刷新（40ms 定时器，每秒重申 topmost），2 秒后 `IDT_EVA_BIG` 触发 `IDT_EVA_ANIM` 缓动缩小（520ms）并停靠主显示器工作区右上角（小窗尺寸按倾斜投影包围盒计算，`kMiniElementDip = 300` 逻辑像素对应 300 设计宽，四周留 3% 边距，10 逻辑像素间距）。右键可关闭（本周期不再弹出）。`WM_DISPLAYCHANGE` 时重新定位。
+- **BGM**：可选设置（注册表 `EvaBgmPath`，留空不播放）。`Show()` 时 `BgmPlayer`（`src/bgm.h/cpp`，每个实例使用进程内唯一 MCI alias，故 EVA 面板与设置对话框预览可共存）用 MCI `mciSendStringW` 打开并播放音频（`.mp3` 指定 `type mpegvideo` + `shareable`；其他扩展名用不带 `type` 的自动打开，注意自动打开形式不接受 `shareable`），`IDT_EVA_TICK` 每秒 `Poll()` 检测 `status ... mode`，曲目结束后根据 `SetLoop()`（注册表 `EvaBgmLoop`，默认开启，设置界面复选框「循环播放 BGM」）决定从头循环还是停止并释放设备；`Hide()`（到点、右键关闭、重算、退出）停止并关闭设备。部分 MP3（如带较大 ID3v2.4 标签）会被 MCI 的 mpegvideo 设备以 `MCIERR_INTERNAL (277)` 拒绝，此时 `MakeTaglessCopy()` 会把跳过前导 ID3v2 标签后的音频复制到临时文件（`%TEMP%\ttsg*.tmp`）重试，`Close()` 时删除。`eva_.SetBgmPath()` 在 `LoadSettings`/`ApplyEvaSettings`/`ResetAll` 时同步路径（不立即播放）。`BgmPlayer::TestPlayable()` 用于设置对话框校验文件是否存在且 MCI 能否打开播放。
 - 窗口透明：窗口创建时带 `WS_EX_LAYERED`，大弹窗阶段 `SetLayeredWindowAttributes(0, 255, LWA_ALPHA)` 不透明；`StartShrink()` 起切换为 `SetLayeredWindowAttributes(RGB(255,0,255), 0, LWA_COLORKEY)`（洋红色键）。`RenderTilted()` 把透视矩形（倾斜面板）之外的像素填成该色键使其透明，矩形内部（含黑色底）保持不透明，因此小窗是「倾斜面板悬浮在桌面」而不是镂空。
 
 ### GoodbyeAlert（src/alert.h / alert.cpp）— 全屏下班提醒
@@ -118,7 +120,7 @@ out/                    编译产物（ttsg.exe）
 ### SettingsDialog（src/settingsdlg.h / settingsdlg.cpp）— 设置对话框
 
 - **纯代码构建控件，不使用 .rc 对话框模板**——这是为了规避 rc/windres 处理中文字符串的代码页问题。修改此对话框时不要试图引入 .rc 模板。
-- 控件：两个时间选择器（考勤时间段起止）、一个时长选择器（均以"当天分钟数"与 App 交互）、提醒文案可编辑下拉框（内置文案见 `str::kBuiltinMsgs`）、开机自启复选框、倒计时组件背景色复选框 + 自绘色块按钮（`BS_OWNERDRAW`，带 tooltip；点击弹系统颜色选择器 `ChooseColorW`，未勾选背景色时色块 disabled；选择结果存工作副本，确定时经 `App::ApplyCountdownBackground()` 一并应用）、EVA 倒计时复选框 + 提前分钟数输入框（`ES_NUMBER`，1–1439，未勾选时 disabled，确定时经 `App::ApplyEvaSettings()` 应用）、重置按钮（带 tooltip，二次确认）、确定/取消。下方实时显示检测到的开机时间与剩余时间（`IDT_DLG` 每秒刷新）。
+- 控件：两个时间选择器（考勤时间段起止）、一个时长选择器（均以"当天分钟数"与 App 交互）、提醒文案可编辑下拉框（内置文案见 `str::kBuiltinMsgs`）、开机自启复选框、倒计时组件背景色复选框 + 自绘色块按钮（`BS_OWNERDRAW`，带 tooltip；点击弹系统颜色选择器 `ChooseColorW`，未勾选背景色时色块 disabled；选择结果存工作副本，确定时经 `App::ApplyCountdownBackground()` 一并应用）、EVA 倒计时复选框 + 提前分钟数输入框（`ES_NUMBER`，1–1439）+ EVA 区域按顺序为"选择背景乐"按钮（`GetOpenFileNameW`，可选，留空不播放）、BGM 文件路径输入框、Segoe MDL2 Assets 实心图标（U+F5B0 播放 / U+E73B 停止，后者用略小字号匹配三角形高度）预览按钮（带"播放"/"停止" tooltip，`BgmPlayer` 独立实例 + `IDT_DLG` 中 `Poll()`，单次播放结束自动复位按钮；路径为空时 disabled）、"循环播放"复选框（`IDC_EVA_BGM_LOOP`，实时作用于预览播放器，未勾选 EVA 时均 disabled），确定时若已勾选 EVA 且路径非空则先经 `BgmPlayer::TestPlayable()` 校验可播放性（失败弹 `kEvaBgmError` 并阻止关闭），然后经 `App::ApplyEvaSettings()` 应用、重置按钮（带 tooltip，二次确认）、确定/取消。下方实时显示检测到的开机时间与剩余时间（`IDT_DLG` 每秒刷新）。
 - 模态单例：已打开时激活而非新建（`s_openDialog`）。同样自带模态消息循环（含加速键表，Enter/Escape 映射到确定/取消），同样不得吞 `WM_QUIT`。
 - 需要 `InitCommonControlsEx` 的 `ICC_DATE_CLASSES`（main.cpp 已初始化）。
 
@@ -139,6 +141,7 @@ out/                    编译产物（ttsg.exe）
 7. **单实例与托盘自愈**：托盘图标在收到 `TaskbarCreated` 广播消息时重新注册（explorer 重启）；倒计时窗口在每秒 tick 中自愈重建。相关逻辑勿删。
 8. **注册表写入失败**：设置对话框会弹"写入注册表失败"；`ResetAll()` 对 `ERROR_FILE_NOT_FOUND` 视为成功（本来就没有）。
 9. **修改启动参数语义时**：分钟数 Clamp 到 `[0, 1439]`，`end` 至少为 1，且必须 `start < end`；命令行与设置对话框两处都要满足这些约束。
+10. **`swprintf` 格式化宽字符串**：在宽字符格式串里传 `wchar_t*` 必须用 `%ls`，不能用 `%s`——MinGW 的 `swprintf` 遵循 ISO C 语义（宽格式串中的 `%s` 是窄 `char*`），会把宽字符串截断成乱码；MSVC 也支持 `%ls`，因此统一用 `%ls`。数字（`%d`/`%lld` 等）无此问题。
 
 ## 发布流程
 

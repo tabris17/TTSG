@@ -417,10 +417,12 @@ void EvaCountdownWindow::Show(const FILETIME& deadlineFT)
     SetTimer(hwnd_, IDT_EVA_TICK, 40, nullptr);
     SetTimer(hwnd_, IDT_EVA_BIG, 2000, nullptr);
     InvalidateRect(hwnd_, nullptr, FALSE);
+    bgm_.Play();
 }
 
 void EvaCountdownWindow::Hide()
 {
+    bgm_.Stop();
     if (hwnd_ && IsWindow(hwnd_)) {
         KillTimer(hwnd_, IDT_EVA_TICK);
         KillTimer(hwnd_, IDT_EVA_BIG);
@@ -571,6 +573,7 @@ LRESULT EvaCountdownWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM
                 if (hwnd_ && IsWindow(hwnd_))
                     SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
                                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                bgm_.Poll(); // loop the BGM when the track ends
             }
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;

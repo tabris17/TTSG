@@ -28,6 +28,8 @@ inline constexpr wchar_t kRegBgEnabled[]   = L"BackgroundEnabled";
 inline constexpr wchar_t kRegBgColor[]     = L"BackgroundColor";
 inline constexpr wchar_t kRegEvaEnabled[]  = L"EvaEnabled";
 inline constexpr wchar_t kRegEvaLead[]     = L"EvaLeadMinutes";
+inline constexpr wchar_t kRegEvaBgm[]      = L"EvaBgmPath";
+inline constexpr wchar_t kRegEvaBgmLoop[]  = L"EvaBgmLoop";
 
 // tray menu
 inline constexpr wchar_t kTrayOpen[]       = L"打开设置…";
@@ -70,6 +72,20 @@ inline constexpr wchar_t kEvaCheck[]       = L"启用 EVA 倒计时";
 inline constexpr wchar_t kEvaLeadBefore[]  = L"提前";
 inline constexpr wchar_t kEvaLeadAfter[]   = L"分钟弹出 EVA 倒计时";
 inline constexpr wchar_t kInvalidEvaLead[] = L"EVA 倒计时提前时间必须在 1 到 1439 分钟之间！";
+inline constexpr wchar_t kEvaBgmBrowse[]   = L"选择背景乐";
+inline constexpr wchar_t kEvaBgmPlay[]     = L"播放";
+inline constexpr wchar_t kEvaBgmStop[]     = L"停止";
+// Segoe MDL2 Assets (built into Windows 10+): F5B0 = solid play triangle,
+// E73B = solid stop square (E768/E71A are only their outlined variants).
+inline constexpr wchar_t kEvaBgmGlyphFont[] = L"Segoe MDL2 Assets";
+inline constexpr wchar_t kEvaBgmPlayGlyph[] = L"\uF5B0";
+inline constexpr wchar_t kEvaBgmStopGlyph[] = L"\uE73B";
+inline constexpr wchar_t kEvaBgmLoop[]     = L"循环播放";
+inline constexpr wchar_t kEvaBgmTitle[]    = L"选择 BGM 文件";
+inline constexpr wchar_t kEvaBgmError[]    = L"无法播放该 BGM 文件，"
+                                             L"请检查文件是否存在以及格式是否受支持（如 MP3、WAV）。";
+inline constexpr wchar_t kEvaBgmFilter[]   = L"音频文件 (*.mp3;*.wav)\0*.mp3;*.wav\0"
+                                            L"所有文件 (*.*)\0*.*\0";
 
 // EVA countdown panel labels (rendered by evacountdown.cpp)
 inline constexpr wchar_t kEvaJpActive1[]   = L"活動限界";

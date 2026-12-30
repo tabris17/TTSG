@@ -6,6 +6,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cwchar>
 
 #include "app.h"
 #include "resource.h"
@@ -16,14 +17,29 @@ namespace {
 
 // Logical (96 dpi) layout
 constexpr int kDlgW = 340;
-constexpr int kDlgH = 392;
+constexpr int kDlgH = 448;
 constexpr int kMargin = 12;
 constexpr int kButtonW = 80;
 constexpr int kButtonH = 26;
 constexpr int kDtpW = 90;
 constexpr int kDtpH = 24;
+constexpr int kBmgBrowseW = 84;
+constexpr int kBmgPlayW = 34;
+constexpr int kBmgBtnGap = 4;
 
 HWND s_openDialog = nullptr;
+
+void TrimInPlace(wchar_t* s)
+{
+    wchar_t* start = s;
+    while (*start == L' ' || *start == L'\t')
+        ++start;
+    if (start != s)
+        std::wmemmove(s, start, std::wcslen(start) + 1);
+    size_t n = std::wcslen(s);
+    while (n > 0 && (s[n - 1] == L' ' || s[n - 1] == L'\t'))
+        s[--n] = L'\0';
+}
 
 void SetDtpTime(HWND dtp, int minutes)
 {
@@ -75,9 +91,13 @@ private:
     void SetMessageText(const wchar_t* text);
     void RefreshInfo();
     void UpdateBgControls();  // enable/disable the color swatch
-    void UpdateEvaControls(); // enable/disable the EVA lead-minutes edit
+    void UpdateEvaControls(); // enable/disable the EVA lead-minutes and BGM controls
+    void UpdateBgmPlayButton(); // play/stop label + enabled state
     void SetEvaMinutesText(int minutes);
     void ChooseBgColor();     // system color picker, updates the working copy
+    void BrowseBgm();         // pick the optional EVA background music file
+    void ToggleBgmPreview();  // play/stop the selected BGM in the dialog
+    void StopBgmPreview();
     bool OnOk();
     void OnReset();
     void Finish(INT_PTR result);
@@ -86,7 +106,11 @@ private:
     HWND owner_ = nullptr;
     App* app_ = nullptr;
     HFONT font_ = nullptr;
+    HFONT glyphPlayFont_ = nullptr; // Segoe MDL2 Assets for the play glyph
+    HFONT glyphStopFont_ = nullptr; // slightly smaller so the full-em stop square
+                                    // matches the play triangle's height
     HACCEL accel_ = nullptr;
+    HWND tooltip_ = nullptr;
     INT_PTR result_ = 0;
     // Working copies of the background setting; applied only on OK.
     bool bgSel_ = false;
@@ -94,6 +118,10 @@ private:
     // Working copies of the EVA countdown settings; applied only on OK.
     bool evaSel_ = false;
     int evaMinSel_ = App::kDefaultEvaLeadMin;
+    wchar_t evaBgmSel_[kBgmPathMax] = {};
+    bool evaBgmLoopSel_ = true;
+    BgmPlayer bgmPreview_;
+    bool bgmPreviewPlaying_ = false;
 };
 
 void ShowSettingsDialog(HWND owner, App& app)
@@ -144,8 +172,20 @@ INT_PTR SettingsDialog::Show(HWND owner, App& app)
 
     NONCLIENTMETRICSW ncm{};
     ncm.cbSize = sizeof(ncm);
-    if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0))
+    if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0)) {
         font_ = CreateFontIndirectW(&ncm.lfMessageFont);
+        LOGFONTW lf = ncm.lfMessageFont;
+        lf.lfWeight = FW_NORMAL;
+        lf.lfItalic = FALSE;
+        lf.lfUnderline = FALSE;
+        lf.lfStrikeOut = FALSE;
+        wcsncpy(lf.lfFaceName, str::kEvaBgmGlyphFont, LF_FACESIZE);
+        lf.lfFaceName[LF_FACESIZE - 1] = L'\0';
+        lf.lfHeight = -MulDiv(12, dpi, 96);
+        glyphPlayFont_ = CreateFontIndirectW(&lf);
+        lf.lfHeight = -MulDiv(10, dpi, 96);
+        glyphStopFont_ = CreateFontIndirectW(&lf);
+    }
     SendMessageW(hwnd_, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
 
     CreateControls(dpi);
@@ -160,8 +200,15 @@ INT_PTR SettingsDialog::Show(HWND owner, App& app)
     UpdateBgControls();
     evaSel_ = app_->EvaEnabled();
     evaMinSel_ = app_->EvaLeadMin();
+    wcsncpy(evaBgmSel_, app_->EvaBgmPath(), kBgmPathMax);
+    evaBgmSel_[kBgmPathMax - 1] = L'\0';
+    evaBgmLoopSel_ = app_->EvaBgmLoop();
+    bgmPreview_.SetLoop(evaBgmLoopSel_);
     Button_SetCheck(GetDlgItem(hwnd_, IDC_EVA_ENABLED), evaSel_ ? BST_CHECKED : BST_UNCHECKED);
     SetEvaMinutesText(evaMinSel_);
+    SetWindowTextW(GetDlgItem(hwnd_, IDC_EVA_BGM), evaBgmSel_);
+    Button_SetCheck(GetDlgItem(hwnd_, IDC_EVA_BGM_LOOP),
+                    evaBgmLoopSel_ ? BST_CHECKED : BST_UNCHECKED);
     UpdateEvaControls();
     SetMessageText(app_->Message());
     RefreshInfo();
@@ -199,6 +246,10 @@ INT_PTR SettingsDialog::Show(HWND owner, App& app)
         DestroyAcceleratorTable(accel_);
     if (font_)
         DeleteObject(font_);
+    if (glyphPlayFont_)
+        DeleteObject(glyphPlayFont_);
+    if (glyphStopFont_)
+        DeleteObject(glyphStopFont_);
     if (owner_ && IsWindow(owner_)) {
         EnableWindow(owner_, TRUE);
         SetForegroundWindow(owner_);
@@ -278,6 +329,24 @@ void SettingsDialog::CreateControls(UINT dpi)
     SendMessageW(ctl, EM_SETLIMITTEXT, 4, 0);
     CreateWindowExW(0, L"STATIC", str::kEvaLeadAfter, child | SS_LEFT, S(kMargin + 104), S(324),
                     S(210), S(17), hwnd_, nullptr, nullptr, nullptr);
+    ctl = CreateWindowExW(0, L"BUTTON", str::kEvaBgmBrowse,
+                          child | WS_TABSTOP | BS_PUSHBUTTON, S(kMargin + 16), S(347),
+                          S(kBmgBrowseW), S(24), hwnd_,
+                          reinterpret_cast<HMENU>(IDC_EVA_BGM_BROWSE), nullptr, nullptr);
+    ctl = CreateWindowExW(0, L"EDIT", L"",
+                          child | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
+                          S(kMargin + 16 + kBmgBrowseW + kBmgBtnGap), S(348),
+                          S(kDlgW - kMargin - (kMargin + 16 + kBmgBrowseW + kBmgBtnGap) -
+                            kBmgBtnGap - kBmgPlayW),
+                          S(22), hwnd_, reinterpret_cast<HMENU>(IDC_EVA_BGM), nullptr, nullptr);
+    SendMessageW(ctl, EM_SETLIMITTEXT, kBgmPathMax - 1, 0);
+    ctl = CreateWindowExW(0, L"BUTTON", str::kEvaBgmPlayGlyph,
+                          child | WS_TABSTOP | BS_PUSHBUTTON,
+                          S(kDlgW - kMargin - kBmgPlayW), S(347), S(kBmgPlayW), S(24), hwnd_,
+                          reinterpret_cast<HMENU>(IDC_EVA_BGM_PLAY), nullptr, nullptr);
+    ctl = CreateWindowExW(0, L"BUTTON", str::kEvaBgmLoop, child | WS_TABSTOP | BS_AUTOCHECKBOX,
+                          S(kMargin + 16), S(376), S(200), S(20), hwnd_,
+                          reinterpret_cast<HMENU>(IDC_EVA_BGM_LOOP), nullptr, nullptr);
     ctl = CreateWindowExW(0, L"BUTTON", str::kReset, child | WS_TABSTOP | BS_PUSHBUTTON,
                           S(kMargin), S(kDlgH - kMargin - kButtonH), S(kButtonW), S(kButtonH),
                           hwnd_, reinterpret_cast<HMENU>(IDC_RESET), nullptr, nullptr);
@@ -294,13 +363,16 @@ void SettingsDialog::CreateControls(UINT dpi)
         for (HWND c = GetWindow(hwnd_, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT))
             SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
     }
+    if (glyphPlayFont_)
+        SendMessageW(GetDlgItem(hwnd_, IDC_EVA_BGM_PLAY), WM_SETFONT,
+                     reinterpret_cast<WPARAM>(glyphPlayFont_), TRUE);
 
-    // Tooltips for the Reset button and the color swatch.
-    HWND tooltip = CreateWindowExW(0, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP,
-                                   CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
-                                   hwnd_, nullptr, nullptr, nullptr);
-    if (tooltip) {
-        SendMessageW(tooltip, TTM_SETMAXTIPWIDTH, 0, S(260)); // wrap long text
+    // Tooltips for the Reset button, the color swatch and the BGM play button.
+    tooltip_ = CreateWindowExW(0, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP,
+                               CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
+                               hwnd_, nullptr, nullptr, nullptr);
+    if (tooltip_) {
+        SendMessageW(tooltip_, TTM_SETMAXTIPWIDTH, 0, S(260)); // wrap long text
         TOOLINFOW ti{};
         ti.cbSize = sizeof(ti);
         ti.uFlags = TTF_SUBCLASS | TTF_IDISHWND;
@@ -308,11 +380,15 @@ void SettingsDialog::CreateControls(UINT dpi)
         ti.uId = reinterpret_cast<UINT_PTR>(GetDlgItem(hwnd_, IDC_RESET));
         GetClientRect(reinterpret_cast<HWND>(ti.uId), &ti.rect);
         ti.lpszText = const_cast<LPWSTR>(str::kResetTip);
-        SendMessageW(tooltip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti));
+        SendMessageW(tooltip_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti));
         ti.uId = reinterpret_cast<UINT_PTR>(GetDlgItem(hwnd_, IDC_BG_COLOR));
         GetClientRect(reinterpret_cast<HWND>(ti.uId), &ti.rect);
         ti.lpszText = const_cast<LPWSTR>(str::kBgColorTip);
-        SendMessageW(tooltip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti));
+        SendMessageW(tooltip_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti));
+        ti.uId = reinterpret_cast<UINT_PTR>(GetDlgItem(hwnd_, IDC_EVA_BGM_PLAY));
+        GetClientRect(reinterpret_cast<HWND>(ti.uId), &ti.rect);
+        ti.lpszText = const_cast<LPWSTR>(str::kEvaBgmPlay);
+        SendMessageW(tooltip_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti));
     }
     (void)ctl;
 }
@@ -343,7 +419,66 @@ void SettingsDialog::UpdateBgControls()
 
 void SettingsDialog::UpdateEvaControls()
 {
-    EnableWindow(GetDlgItem(hwnd_, IDC_EVA_MINUTES), evaSel_ ? TRUE : FALSE);
+    const BOOL enable = evaSel_ ? TRUE : FALSE;
+    EnableWindow(GetDlgItem(hwnd_, IDC_EVA_MINUTES), enable);
+    EnableWindow(GetDlgItem(hwnd_, IDC_EVA_BGM), enable);
+    EnableWindow(GetDlgItem(hwnd_, IDC_EVA_BGM_BROWSE), enable);
+    EnableWindow(GetDlgItem(hwnd_, IDC_EVA_BGM_LOOP), enable);
+    UpdateBgmPlayButton();
+}
+
+void SettingsDialog::UpdateBgmPlayButton()
+{
+    if (!hwnd_ || !IsWindow(hwnd_))
+        return;
+    HWND btn = GetDlgItem(hwnd_, IDC_EVA_BGM_PLAY);
+    SetWindowTextW(btn, bgmPreviewPlaying_ ? str::kEvaBgmStopGlyph : str::kEvaBgmPlayGlyph);
+    HFONT glyphFont = bgmPreviewPlaying_ ? glyphStopFont_ : glyphPlayFont_;
+    if (glyphFont)
+        SendMessageW(btn, WM_SETFONT, reinterpret_cast<WPARAM>(glyphFont), TRUE);
+    if (tooltip_) {
+        TOOLINFOW ti{};
+        ti.cbSize = sizeof(ti);
+        ti.uFlags = TTF_IDISHWND;
+        ti.hwnd = hwnd_;
+        ti.uId = reinterpret_cast<UINT_PTR>(btn);
+        ti.lpszText = const_cast<LPWSTR>(bgmPreviewPlaying_ ? str::kEvaBgmStop : str::kEvaBgmPlay);
+        SendMessageW(tooltip_, TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&ti));
+    }
+    wchar_t path[kBgmPathMax] = {};
+    GetWindowTextW(GetDlgItem(hwnd_, IDC_EVA_BGM), path, kBgmPathMax);
+    TrimInPlace(path);
+    EnableWindow(btn, (evaSel_ && path[0] != L'\0') ? TRUE : FALSE);
+}
+
+void SettingsDialog::StopBgmPreview()
+{
+    bgmPreview_.Stop();
+    if (bgmPreviewPlaying_) {
+        bgmPreviewPlaying_ = false;
+        UpdateBgmPlayButton();
+    }
+}
+
+void SettingsDialog::ToggleBgmPreview()
+{
+    if (bgmPreviewPlaying_) {
+        StopBgmPreview();
+        return;
+    }
+    wchar_t path[kBgmPathMax] = {};
+    GetWindowTextW(GetDlgItem(hwnd_, IDC_EVA_BGM), path, kBgmPathMax);
+    TrimInPlace(path);
+    if (path[0] == L'\0')
+        return;
+    bgmPreview_.SetPath(path);
+    bgmPreview_.SetLoop(evaBgmLoopSel_);
+    if (!bgmPreview_.Play()) {
+        MessageBoxW(hwnd_, str::kEvaBgmError, str::kAppName, MB_OK | MB_ICONWARNING);
+        return;
+    }
+    bgmPreviewPlaying_ = true;
+    UpdateBgmPlayButton();
 }
 
 void SettingsDialog::SetEvaMinutesText(int minutes)
@@ -370,6 +505,27 @@ void SettingsDialog::ChooseBgColor()
     if (ChooseColorW(&cc)) {
         bgColorSel_ = cc.rgbResult; // applied to the widget only on OK
         InvalidateRect(GetDlgItem(hwnd_, IDC_BG_COLOR), nullptr, TRUE);
+    }
+}
+
+void SettingsDialog::BrowseBgm()
+{
+    wchar_t file[kBgmPathMax] = {};
+    GetWindowTextW(GetDlgItem(hwnd_, IDC_EVA_BGM), file, kBgmPathMax);
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = hwnd_;
+    ofn.lpstrFilter = str::kEvaBgmFilter;
+    ofn.nFilterIndex = 1;
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = kBgmPathMax;
+    ofn.lpstrTitle = str::kEvaBgmTitle;
+    ofn.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY |
+                OFN_NOCHANGEDIR;
+    if (GetOpenFileNameW(&ofn)) {
+        StopBgmPreview();
+        SetWindowTextW(GetDlgItem(hwnd_, IDC_EVA_BGM), file);
+        UpdateBgmPlayButton();
     }
 }
 
@@ -404,9 +560,20 @@ bool SettingsDialog::OnOk()
     }
     evaMinSel_ = evaMinutes;
 
+    GetWindowTextW(GetDlgItem(hwnd_, IDC_EVA_BGM), evaBgmSel_, (int)kBgmPathMax);
+    evaBgmSel_[kBgmPathMax - 1] = L'\0';
+    TrimInPlace(evaBgmSel_);
+    if (evaSel_ && evaBgmSel_[0] != L'\0') {
+        StopBgmPreview();
+        if (!BgmPlayer::TestPlayable(evaBgmSel_)) {
+            MessageBoxW(hwnd_, str::kEvaBgmError, str::kAppName, MB_OK | MB_ICONWARNING);
+            return false;
+        }
+    }
+
     app_->ApplySettings(startMin, endMin, durationMin, msg);
     app_->ApplyCountdownBackground(bgSel_, bgColorSel_);
-    app_->ApplyEvaSettings(evaSel_, evaMinSel_);
+    app_->ApplyEvaSettings(evaSel_, evaMinSel_, evaBgmSel_, evaBgmLoopSel_);
     Finish(1);
     return true;
 }
@@ -433,8 +600,14 @@ void SettingsDialog::OnReset()
     InvalidateRect(GetDlgItem(hwnd_, IDC_BG_COLOR), nullptr, TRUE);
     evaSel_ = false;
     evaMinSel_ = App::kDefaultEvaLeadMin;
+    evaBgmSel_[0] = L'\0';
+    evaBgmLoopSel_ = true;
+    StopBgmPreview();
+    bgmPreview_.SetLoop(evaBgmLoopSel_);
     Button_SetCheck(GetDlgItem(hwnd_, IDC_EVA_ENABLED), BST_UNCHECKED);
     SetEvaMinutesText(evaMinSel_);
+    SetWindowTextW(GetDlgItem(hwnd_, IDC_EVA_BGM), L"");
+    Button_SetCheck(GetDlgItem(hwnd_, IDC_EVA_BGM_LOOP), BST_CHECKED);
     UpdateEvaControls();
     SetMessageText(app_->Message()); // ResetAll restored the default message
     RefreshInfo();
@@ -443,6 +616,7 @@ void SettingsDialog::OnReset()
 void SettingsDialog::Finish(INT_PTR result)
 {
     result_ = result;
+    StopBgmPreview();
     if (hwnd_ && IsWindow(hwnd_)) {
         KillTimer(hwnd_, IDT_DLG);
         DestroyWindow(hwnd_);
@@ -490,7 +664,30 @@ LRESULT SettingsDialog::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case IDC_EVA_ENABLED:
             if (HIWORD(wp) == BN_CLICKED) {
                 evaSel_ = Button_GetCheck(reinterpret_cast<HWND>(lp)) == BST_CHECKED;
+                if (!evaSel_)
+                    StopBgmPreview();
                 UpdateEvaControls();
+            }
+            return 0;
+        case IDC_EVA_BGM:
+            if (HIWORD(wp) == EN_CHANGE) {
+                if (bgmPreviewPlaying_)
+                    StopBgmPreview();
+                UpdateBgmPlayButton();
+            }
+            return 0;
+        case IDC_EVA_BGM_BROWSE:
+            if (HIWORD(wp) == BN_CLICKED)
+                BrowseBgm();
+            return 0;
+        case IDC_EVA_BGM_PLAY:
+            if (HIWORD(wp) == BN_CLICKED)
+                ToggleBgmPreview();
+            return 0;
+        case IDC_EVA_BGM_LOOP:
+            if (HIWORD(wp) == BN_CLICKED) {
+                evaBgmLoopSel_ = Button_GetCheck(reinterpret_cast<HWND>(lp)) == BST_CHECKED;
+                bgmPreview_.SetLoop(evaBgmLoopSel_);
             }
             return 0;
         }
@@ -509,8 +706,17 @@ LRESULT SettingsDialog::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         break;
     case WM_TIMER:
-        if (wp == IDT_DLG)
+        if (wp == IDT_DLG) {
             RefreshInfo();
+            if (bgmPreviewPlaying_) {
+                bgmPreview_.Poll(); // loop preview playback when track ends
+                if (!bgmPreview_.IsActive()) {
+                    // Single-shot playback finished: reset the button.
+                    bgmPreviewPlaying_ = false;
+                    UpdateBgmPlayButton();
+                }
+            }
+        }
         return 0;
     case WM_CLOSE:
         Finish(0);

@@ -6,9 +6,16 @@
 #pragma once
 #include <windows.h>
 
+#include "bgm.h"
+
 class EvaCountdownWindow {
 public:
     void Init(HINSTANCE inst);
+
+    // Optional background music played while the panel is shown.
+    // Empty path disables playback.
+    void SetBgmPath(const wchar_t* path) { bgm_.SetPath(path); }
+    void SetBgmLoop(bool loop) { bgm_.SetLoop(loop); }
 
     // Show the EVA countdown for the given deadline (local FILETIME, same
     // convention as App::goodbyeFT_). Replaces any window already shown.
@@ -47,4 +54,6 @@ private:
     double tilt_ = 0.0;
 
     int tickCount_ = 0; // counts IDT_EVA_TICK ticks for periodic topmost reassert
+
+    BgmPlayer bgm_;
 };

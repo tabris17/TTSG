@@ -29,7 +29,9 @@ public:
     void ApplyCountdownBackground(bool enabled, COLORREF color);
     bool EvaEnabled() const { return evaEnabled_; }     // EVA countdown panel
     int EvaLeadMin() const { return evaLeadMin_; }      // minutes before deadline
-    void ApplyEvaSettings(bool enabled, int leadMin);
+    const wchar_t* EvaBgmPath() const { return evaBgmPath_; } // optional BGM (empty = off)
+    bool EvaBgmLoop() const { return evaBgmLoop_; }           // loop BGM playback
+    void ApplyEvaSettings(bool enabled, int leadMin, const wchar_t* bgmPath, bool bgmLoop);
     static bool AutorunEnabled();
     static bool SetAutorun(bool enable);
 
@@ -91,9 +93,11 @@ private:
     FILETIME goodbyeFT_{};
     bool notified_ = false;
 
-    // EVA countdown panel (persisted as EvaEnabled / EvaLeadMinutes).
+    // EVA countdown panel (persisted as EvaEnabled / EvaLeadMinutes / EvaBgmPath).
     bool evaEnabled_ = false;
     int evaLeadMin_ = kDefaultEvaLeadMin;
+    wchar_t evaBgmPath_[kBgmPathMax] = {};
+    bool evaBgmLoop_ = true;
     bool evaShown_ = false; // already popped for the current countdown cycle
 
     // `ttsg.exe --preview`: fake boot time = launch time, short countdown,

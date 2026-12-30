@@ -167,6 +167,13 @@ void App::LoadSettings()
         evaEnabled_ = value != 0;
     if (ReadDword(str::kRegEvaLead, value))
         evaLeadMin_ = Clamp((int)value, 1, kMaxEvaLeadMin);
+    evaBgmPath_[0] = L'\0';
+    ReadString(str::kRegEvaBgm, evaBgmPath_, kBgmPathMax);
+    evaBgmLoop_ = true;
+    if (ReadDword(str::kRegEvaBgmLoop, value))
+        evaBgmLoop_ = value != 0;
+    eva_.SetBgmPath(evaBgmPath_);
+    eva_.SetBgmLoop(evaBgmLoop_);
 
     wcsncpy(message_, str::kMsgDefault, kMaxMessageLen);
     message_[kMaxMessageLen - 1] = L'\0';
@@ -410,12 +417,21 @@ void App::ApplyCountdownBackground(bool enabled, COLORREF color)
     countdown_.SetBackground(enabled, color);
 }
 
-void App::ApplyEvaSettings(bool enabled, int leadMin)
+void App::ApplyEvaSettings(bool enabled, int leadMin, const wchar_t* bgmPath, bool bgmLoop)
 {
     evaEnabled_ = enabled;
     evaLeadMin_ = Clamp(leadMin, 1, kMaxEvaLeadMin);
+    if (!bgmPath)
+        bgmPath = L"";
+    wcsncpy(evaBgmPath_, bgmPath, kBgmPathMax);
+    evaBgmPath_[kBgmPathMax - 1] = L'\0';
+    evaBgmLoop_ = bgmLoop;
     WriteDword(str::kRegEvaEnabled, enabled ? 1 : 0);
     WriteDword(str::kRegEvaLead, (DWORD)evaLeadMin_);
+    WriteString(str::kRegEvaBgm, evaBgmPath_);
+    WriteDword(str::kRegEvaBgmLoop, bgmLoop ? 1 : 0);
+    eva_.SetBgmPath(evaBgmPath_);
+    eva_.SetBgmLoop(bgmLoop);
     // Re-evaluate the EVA panel on the next tick with the new settings.
     eva_.Hide();
     evaShown_ = false;
@@ -444,6 +460,10 @@ bool App::ResetAll()
     bgColor_ = CountdownWindow::kDefaultBgColor;
     evaEnabled_ = false;
     evaLeadMin_ = kDefaultEvaLeadMin;
+    evaBgmPath_[0] = L'\0';
+    evaBgmLoop_ = true;
+    eva_.SetBgmPath(evaBgmPath_);
+    eva_.SetBgmLoop(evaBgmLoop_);
     eva_.Hide();
     evaShown_ = false;
     countdown_.SetWantShown(true); // default show/hide intent
